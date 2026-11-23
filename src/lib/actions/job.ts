@@ -114,45 +114,57 @@ export async function generateApplicationDocuments(
     temperature: 0.4,
   } as const;
 
+  type GenerationResult = { output: string } | { error: string };
+  const generate = async (
+    label: string,
+    messages: Parameters<typeof ai.complete>[0],
+  ): Promise<GenerationResult> => {
+    try {
+      return { output: await ai.complete(messages, common) };
+    } catch (error) {
+      const reason = aiErrorText(error, `${label} generation failed — retry.`)
+        .replace(/\s+/g, " ")
+        .slice(0, 300);
+      return { error: reason };
+    }
+  };
+
   const [cvRaw, clRaw] = await Promise.all([
-    ai
-      .complete(
-        [
-          {
-            role: "system",
-            content: `${CV_SCHEMA_DESCRIPTION}\n\n${CV_RULES}`,
-          },
-          {
-            role: "user",
-            content: `CANDIDATE PROFILE:\n${profileText}\n\nTARGET JOB POSTING:\n${jobText}`,
-          },
-        ],
-        common,
-      )
-      .catch((error) => ({
-        __error: aiErrorText(error, "CV generation failed — retry."),
-      })),
-    ai
-      .complete(
-        [
-          {
-            role: "system",
-            content: `${COVER_LETTER_SCHEMA_DESCRIPTION}\n\n${COVER_LETTER_RULES}`,
-          },
-          {
-            role: "user",
-            content: `Today's date: ${new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "long", year: "numeric" })}\n\nCANDIDATE PROFILE:\n${profileText}\n\nTARGET JOB POSTING:\n${jobText}`,
-          },
-        ],
-        common,
-      )
-      .catch((error) => ({
-        __error: aiErrorText(error, "Cover letter generation failed — retry."),
-      })),
+    generate("CV", [
+      {
+        role: "system",
+        content: `${CV_SCHEMA_DESCRIPTION}\n\n${CV_RULES}`,
+      },
+      {
+        role: "user",
+        content: `CANDIDATE PROFILE:\n${profileText}\n\nTARGET JOB POSTING:\n${jobText}`,
+      },
+    ]),
+    generate("Cover letter", [
+      {
+        role: "system",
+        content: `${COVER_LETTER_SCHEMA_DESCRIPTION}\n\n${COVER_LETTER_RULES}`,
+      },
+      {
+        role: "user",
+        content: `Today's date: ${new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "long", year: "numeric" })}\n\nCANDIDATE PROFILE:\n${profileText}\n\nTARGET JOB POSTING:\n${jobText}`,
+      },
+    ]),
   ]);
 
-  const sanitizedCvText = sanitizeCvFromAi(cvRaw);
-  const sanitizedCoverLetter = sanitizeCoverLetterFromAi(clRaw);
+  if ("error" in cvRaw || "error" in clRaw) {
+    const providerFailures = [
+      "error" in cvRaw ? `CV: ${cvRaw.error}` : null,
+      "error" in clRaw ? `Cover letter: ${clRaw.error}` : null,
+    ].filter((failure): failure is string => failure !== null);
+    return {
+      ok: false,
+      error: `Document generation failed. ${providerFailures.join(" ")}`,
+    };
+  }
+
+  const sanitizedCvText = sanitizeCvFromAi(cvRaw.output);
+  const sanitizedCoverLetter = sanitizeCoverLetterFromAi(clRaw.output);
   const cvText = sanitizedCvText
     ? appendProfileProjectUrls(sanitizedCvText, profile.projects)
     : null;
@@ -170,14 +182,9 @@ export async function generateApplicationDocuments(
       !clText ? "cover letter" : null,
     ].filter(Boolean);
 
-    console.error("[generate-docs] Sanitization rejected the AI output!");
-    console.error("[generate-docs] CV raw output:", cvRaw);
-    console.error("[generate-docs] CL raw output:", clRaw);
-    console.error("[generate-docs] Lengths -> CV:", typeof cvRaw === 'string' ? cvRaw.length : 'not a string', "| CL:", typeof clRaw === 'string' ? clRaw.length : 'not a string');
-
     return {
       ok: false,
-      error: `Document generation missed the ${missing.join(" and ")} — please retry.`,
+      error: `The AI returned an incomplete ${missing.join(" and ")}. Please retry.`,
     };
   }
 
