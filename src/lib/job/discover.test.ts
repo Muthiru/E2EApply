@@ -135,16 +135,21 @@ describe("parseJinaSearchResults", () => {
   });
 
   it("extracts OLX listing links and relative publication dates", () => {
+    const now = Date.now();
     const results = parseJinaBoardListings([
       "Wyniki wyszukiwania dla praca Warszawa",
       "Opublikowana: 2 dni temu",
       "## [Software Developer](https://www.olx.pl/oferta/praca/software-developer-ID123.html \"Oferta pracy\")",
       "JavaScript, Warszawa",
     ].join("\n"), "olx.pl");
+    const afterParsing = Date.now();
 
     expect(results).toHaveLength(1);
     expect(results[0].title).toBe("Software Developer");
-    expect(results[0].publishedAt).toMatch(/^2026-11-0[4-5]T/);
+    const publishedAt = Date.parse(results[0].publishedAt ?? "");
+    const twoDays = 2 * 24 * 60 * 60 * 1000;
+    expect(publishedAt).toBeGreaterThanOrEqual(now - twoDays);
+    expect(publishedAt).toBeLessThanOrEqual(afterParsing - twoDays);
   });
 
   it("recognizes a Pracuj posting published one week ago in Polish", () => {
